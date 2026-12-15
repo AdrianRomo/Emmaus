@@ -95,3 +95,35 @@ class DeletedAccountShownTests(PastoralNoteTests):
         self.note.refresh_from_db()
         html = render_to_string("core/notes_list.html", {"notes": [self.note], "page_obj": None})
         self.assertIn("cuenta eliminada", html)
+
+
+class RollbackTests(PastoralNoteTests):
+    """Codex review of #105: reversing core 0013 restores NOT NULL, which rows whose account was deleted
+    cannot satisfy. The reversal refuses with an explanation instead of an IntegrityError."""
+
+    def preflight(self):
+        import importlib
+
+        return importlib.import_module("core.migrations.0013_issue_105_account_deletion").refuse_if_accounts_were_deleted
+
+    def test_reversing_before_any_account_was_deleted_is_allowed(self):
+        from django.apps import apps as live_apps
+        self.preflight()(live_apps, None)
+
+    def test_reversing_after_an_account_was_deleted_is_refused_with_the_reason(self):
+        from django.apps import apps as live_apps
+        self.author.delete()
+        with self.assertRaisesMessage(RuntimeError, "core.PastoralNote.author: 1"):
+            self.preflight()(live_apps, None)
+
+
+class SessionsPageTests(SimpleTestCase):
+    def test_a_coordinator_without_a_name_is_shown_by_email_not_as_deleted(self):
+        from types import SimpleNamespace
+
+        from core.templatetags.core_extras import account_name
+        person = SimpleNamespace(get_full_name=lambda: "", email="coord@example.org")
+        self.assertEqual(account_name(person), "coord@example.org")
+        page = (__import__("pathlib").Path("templates/events/admin/sessions.html")).read_text()
+        self.assertNotIn("ps.started_by.get_full_name", page)
+        self.assertEqual(page.count("ps.started_by|account_name"), 2)  # both variants

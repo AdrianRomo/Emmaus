@@ -5,6 +5,22 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+CHECKS = [("events.ParticipantSession", "started_by")]
+
+def refuse_if_accounts_were_deleted(apps, schema_editor):
+    """Reversing restores NOT NULL, which rows whose account was deleted cannot satisfy (#105): refuse with
+    the reason instead of an IntegrityError. The rollback procedure is in the pull request for #105."""
+    found = [
+        f"{label}.{field}: {count}"
+        for label, field in CHECKS
+        if (count := apps.get_model(label).objects.filter(**{f"{field}__isnull": True}).count())
+    ]
+    if found:
+        raise RuntimeError(
+            "Cannot reverse the #105 migration: rows whose account was deleted have no account ("
+            + ", ".join(found) + "). Keep the migration applied, or decide first what happens to those rows."
+        )
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -18,4 +34,5 @@ class Migration(migrations.Migration):
             name='started_by',
             field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to=settings.AUTH_USER_MODEL),
         ),
+        migrations.RunPython(migrations.RunPython.noop, refuse_if_accounts_were_deleted),
     ]

@@ -89,7 +89,7 @@ WHO_CAN_CONTINUE_MESSAGE = (
 )
 NO_QUESTIONNAIRE_MESSAGE = "Todavía no hay un cuestionario publicado para este evento. Avisa a la administración."
 KIOSK_CLOSED_MESSAGE = "Esta pantalla ya se cerró. Avisa a tu coordinador."
-STARTER_GONE_MESSAGE = "La cuenta de quien entregó esta computadora ya no existe. Entra con tu usuario."
+STARTER_GONE_MESSAGE = "Escribe tu correo electrónico: la cuenta de quien entregó esta computadora ya no existe."
 WRONG_PASSWORD_MESSAGE = "La contraseña no es correcta. Revísala e inténtalo otra vez."
 
 
