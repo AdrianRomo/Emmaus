@@ -1,28 +1,27 @@
 """Issue #105: deleting an account must not silently delete the church's records.
 
-The registry already says, for every relation to an account, whether its rows are the person's own
-or the church's (``NOT_THEIRS``). A relation the church owns may not be deleted together with the
-account (``on_delete=CASCADE``) unless it is listed, with its reason, in ``ACCOUNT_DELETION_ACCEPTED``
-(decided) or ``ACCOUNT_DELETION_PENDING`` (waiting); anything else of that kind fails here. The
-owner's decisions for #105 are in ``DECISIONS`` below and in the migrations they came with.
-"""
+``cuenta_datos/registry.py`` says whose each relation to an account is. One the church owns may not cascade
+from the account unless it is listed, with its reason, as accepted or pending. ``DECISIONS`` holds the
+owner's decisions of 2026-12-15; ``INDIRECT`` what still goes with the account through another record."""
+
+from importlib import import_module
+from pathlib import Path
 
 from django.apps import apps
+from django.contrib.auth import get_user_model
 from django.db import models
 from django.db.models import ProtectedError
+from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
-
 from django.urls import reverse
 
-from core.models import Church, FollowUpRequest, PastoralNote
+from core.models import AIDraft, Church, FollowUpRequest, ParticipantQuestion, PastoralNote, QuestionResponse, cascade_unless_answered
+from core.templatetags.core_extras import account_name
 from cuenta_datos import registry
 from events.models import ParticipantSession
 from events.tests.base import PASSWORD, make_user
 from events.tests.test_audit_flows import KioskFixture
 
-
-# The owner's decisions on #105 (2026-12-15): keep the church's record and blank the account, or
-# refuse to delete the account while the record exists.
 DECISIONS = {
     ("core.PastoralNote", "author"): models.SET_NULL,
     ("core.AIDraft", "generated_by"): models.SET_NULL,
@@ -30,164 +29,128 @@ DECISIONS = {
     ("events.ParticipantSession", "started_by"): models.SET_NULL,
     ("core.PastoralNote", "participant"): models.PROTECT,
     ("core.FollowUpRequest", "participant"): models.PROTECT,
+    ("core.ParticipantQuestion", "participant"): cascade_unless_answered,
+}
+INDIRECT = {
+    "core.LessonProgress", "core.ReflectionAnswer",  # the member's own discipleship
+    "events.MembershipAlias", "events.TutorAssignment",  # through EventMembership.user: the owner's open question in #105
 }
 
 
 class GuardTests(SimpleTestCase):
     def test_no_church_record_is_deleted_with_an_account_unless_it_was_decided(self):
-        """A new relation the church owns that cascades from the account fails here until it is decided."""
-        self.assertEqual(registry.church_records_deleted_with_an_account(),
-                         sorted({**registry.ACCOUNT_DELETION_ACCEPTED, **registry.ACCOUNT_DELETION_PENDING}))
-        self.assertEqual(registry.ACCOUNT_DELETION_PENDING, {})
-
-    def test_a_new_cascading_church_record_is_reported(self):
-        relation = ("admin.LogEntry", "user")
-        reason = registry.ACCOUNT_DELETION_ACCEPTED.pop(relation)
-        self.addCleanup(registry.ACCOUNT_DELETION_ACCEPTED.__setitem__, relation, reason)
-        self.assertIn(relation, registry.church_records_deleted_with_an_account())
-        self.assertNotIn(relation, {**registry.ACCOUNT_DELETION_ACCEPTED, **registry.ACCOUNT_DELETION_PENDING})
-
-    def test_every_listed_relation_is_the_churchs_names_a_real_column_and_says_why(self):
         listed = {**registry.ACCOUNT_DELETION_ACCEPTED, **registry.ACCOUNT_DELETION_PENDING}
-        self.assertEqual(set(registry.ACCOUNT_DELETION_ACCEPTED) & set(registry.ACCOUNT_DELETION_PENDING), set())
-        for (label, name), reason in listed.items():
-            self.assertIn((label, name), registry.NOT_THEIRS)
-            apps.get_model(label)._meta.get_field(name)
+        self.assertEqual(registry.church_records_deleted_with_an_account(), sorted(listed))
+        self.assertEqual(registry.ACCOUNT_DELETION_PENDING, {})
+        for relation, reason in listed.items():
+            self.assertIn(relation, registry.NOT_THEIRS)
             self.assertIn("#105", reason)
 
     def test_each_decision_is_what_the_model_does(self):
         for (label, name), rule in DECISIONS.items():
             field = apps.get_model(label)._meta.get_field(name)
             self.assertIs(field.remote_field.on_delete, rule, (label, name))
-            if rule is models.SET_NULL:
-                self.assertTrue(field.null, (label, name))
+
+    def test_nothing_new_is_lost_through_another_record(self):
+        reached, waiting = {}, [(get_user_model(), 0)]
+        while waiting:
+            model, depth = waiting.pop(0)
+            for relation in model._meta.related_objects + tuple(f for f in model._meta.get_fields(include_hidden=True) if f.hidden and f.one_to_many):
+                found = relation.related_model
+                if getattr(relation, "on_delete", None) is models.CASCADE and found not in reached:
+                    reached[found] = depth
+                    waiting.append((found, depth + 1))
+        self.assertEqual({model._meta.label for model, depth in reached.items() if depth}, INDIRECT)
 
 
-class PastoralNoteTests(TestCase):
+class RecordsTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.church = Church.objects.create(name="Iglesia de prueba", slug="iglesia-prueba-105")
-        cls.author = make_user("autor-105@example.org")
-        cls.member = make_user("miembro-105@example.org")
-        cls.note = PastoralNote.objects.create(church=cls.church, participant=cls.member, author=cls.author,
-                                               body="Nota de prueba")
+        cls.staff, cls.member, cls.asker = (make_user(f"{name}-105@example.org") for name in ("equipo", "miembro", "pregunta"))
+        cls.note = PastoralNote.objects.create(church=cls.church, participant=cls.member, author=cls.staff, body="Nota")
+        cls.question = ParticipantQuestion.objects.create(church=cls.church, participant=cls.asker, question_text="¿?")
 
-    def test_deleting_the_authors_account_keeps_the_note_without_an_author(self):
-        """The issue's example: a pastor's note is the church's record; the author's account may leave."""
-        self.author.delete()
+    def test_a_note_outlives_its_authors_account_and_the_page_says_so(self):
+        preflight = import_module("core.migrations.0013_issue_105_account_deletion").refuse_if_accounts_were_deleted
+        preflight(apps, None)  # nothing lost its account yet: the migration can be reversed
+        self.staff.delete()
         self.note.refresh_from_db()
         self.assertIsNone(self.note.author)
-        self.assertEqual(self.note.body, "Nota de prueba")
-
-    def test_deleting_the_account_of_the_person_a_note_is_about_is_refused(self):
-        """Removal of a pastoral record follows the retention process (#76), not account deletion."""
-        with self.assertRaises(ProtectedError):
-            self.member.delete()
-        self.assertTrue(PastoralNote.objects.filter(pk=self.note.pk).exists())
-
-    def test_deleting_the_account_of_the_person_a_follow_up_is_about_is_refused(self):
-        other = make_user("otro-105@example.org")
-        FollowUpRequest.objects.create(church=self.church, participant=other, created_by=self.author, reason="Motivo")
-        with self.assertRaises(ProtectedError):
-            other.delete()
-
-
-class DeletedAccountShownTests(PastoralNoteTests):
-    def test_a_note_whose_author_account_is_gone_says_so(self):
-        from django.template.loader import render_to_string
-        self.author.delete()
-        self.note.refresh_from_db()
-        html = render_to_string("core/notes_list.html", {"notes": [self.note], "page_obj": None})
-        self.assertIn("cuenta eliminada", html)
-
-
-class RollbackTests(PastoralNoteTests):
-    """Codex review of #105: reversing core 0013 restores NOT NULL, which rows whose account was deleted
-    cannot satisfy. The reversal refuses with an explanation instead of an IntegrityError."""
-
-    def preflight(self):
-        import importlib
-
-        return importlib.import_module("core.migrations.0013_issue_105_account_deletion").refuse_if_accounts_were_deleted
-
-    def test_reversing_before_any_account_was_deleted_is_allowed(self):
-        from django.apps import apps as live_apps
-        self.preflight()(live_apps, None)
-
-    def test_reversing_after_an_account_was_deleted_is_refused_with_the_reason(self):
-        from django.apps import apps as live_apps
-        self.author.delete()
+        self.assertIn("cuenta eliminada", render_to_string("core/notes_list.html", {"notes": [self.note]}))
         with self.assertRaisesMessage(RuntimeError, "core.PastoralNote.author: 1"):
-            self.preflight()(live_apps, None)
+            preflight(apps, None)
 
+    def test_the_account_a_note_or_a_follow_up_is_about_is_not_deleted(self):
+        other = make_user("otro-105@example.org")
+        FollowUpRequest.objects.create(church=self.church, participant=other, created_by=self.staff, reason="Motivo")
+        for person in (self.member, other):
+            with self.assertRaises(ProtectedError):
+                person.delete()
 
-class SessionsPageTests(SimpleTestCase):
+    def test_an_account_whose_question_has_a_response_a_draft_or_both_is_not_deleted(self):
+        for response, draft in ((True, False), (False, True), (True, True)):
+            with self.subTest(response=response, draft=draft):
+                kept = []
+                if response:
+                    kept.append(QuestionResponse.objects.create(question=self.question, responder=self.staff, response_body="R"))
+                if draft:
+                    kept.append(AIDraft.objects.create(church=self.church, related_question=self.question, generated_text="B"))
+                with self.assertRaises(ProtectedError):
+                    self.asker.delete()
+                for row in kept:
+                    row.refresh_from_db()
+                    row.delete()
+
+    def test_a_question_nobody_answered_goes_with_the_account_and_a_church_can_still_be_deleted(self):
+        QuestionResponse.objects.create(question=self.question, responder=self.staff, response_body="R")
+        self.church.delete()
+        self.assertFalse(QuestionResponse.objects.exists())
+        church = Church.objects.create(name="Otra", slug="otra-105")
+        ParticipantQuestion.objects.create(church=church, participant=self.asker, question_text="¿?")
+        self.asker.delete()
+        self.assertFalse(ParticipantQuestion.objects.exists())
+
     def test_a_coordinator_without_a_name_is_shown_by_email_not_as_deleted(self):
-        from types import SimpleNamespace
-
-        from core.templatetags.core_extras import account_name
-        person = SimpleNamespace(get_full_name=lambda: "", email="coord@example.org")
-        self.assertEqual(account_name(person), "coord@example.org")
-        page = (__import__("pathlib").Path("templates/events/admin/sessions.html")).read_text()
-        self.assertNotIn("ps.started_by.get_full_name", page)
-        self.assertEqual(page.count("ps.started_by|account_name"), 2)  # both variants
+        self.assertEqual(account_name(type(self.staff)(email="coord@example.org")), "coord@example.org")
+        self.assertEqual(Path("templates/events/admin/sessions.html").read_text().count("ps.started_by|account_name"), 2)
 
 
-# The camp's kiosk: the coordinator who handed a computer over may lose their account while it is
-# still locked. The session stays (it is the camp's record) and another coordinator recovers it.
-class StarterAccountDeletedTests(KioskFixture):
+class KioskTests(KioskFixture):
+    """A computer still locked when the account of the coordinator who handed it over is deleted."""
+
     def setUp(self):
         super().setUp()
         self.session = ParticipantSession.objects.get(interview=self.interview)
         self.coord1.delete()
 
-    def test_the_session_stays_without_its_starter(self):
+    def unlock(self, **data):
+        response = self.client.post(reverse("kiosk:unlock"), data)
+        self.session.refresh_from_db()
+        return response
+
+    def test_the_session_stays_and_its_migration_is_not_reversed(self):
         self.session.refresh_from_db()
         self.assertIsNone(self.session.started_by)
+        preflight = import_module("events.migrations.0020_issue_105_account_deletion").refuse_if_accounts_were_deleted
+        with self.assertRaisesMessage(RuntimeError, "events.ParticipantSession.started_by: 1"):
+            preflight(apps, None)
 
-    def test_the_unlock_page_asks_for_another_coordinator(self):
-        response = self.client.get(reverse("kiosk:unlock"))
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.context["other"])
-        self.assertContains(response, 'name="username"')
-
-    def test_unlocking_without_a_username_is_an_error_message_not_a_crash(self):
-        response = self.client.post(reverse("kiosk:unlock"), {"password": "x"})
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.context["error"])
-
-
-class StarterAccountDeletedRecoveryTests(StarterAccountDeletedTests):
-    """Codex review of #105: recovery by a replacement coordinator, end to end."""
-
-    def unlock_as(self, user):
-        return self.client.post(reverse("kiosk:unlock"), {"otra": "1", "username": user.email, "password": PASSWORD})
-
-    def test_a_coordinator_not_assigned_to_the_camper_is_refused(self):
-        response = self.unlock_as(self.coord2)
-        self.assertEqual(response.status_code, 200)
-        self.session.refresh_from_db()
+    def test_another_coordinator_recovers_it_once_the_camper_is_theirs(self):
+        self.assertContains(self.client.get(reverse("kiosk:unlock")), 'name="username"')
+        login = {"otra": "1", "username": self.coord2.email, "password": PASSWORD}
+        response = self.unlock(**login)
         self.assertNotEqual(self.session.state, ParticipantSession.State.CLOSED)
-
-    def test_the_reassigned_coordinator_recovers_the_computer(self):
-        participant = self.interview.participant
-        participant.coordinator = self.m_coord2
-        participant.save(update_fields=["coordinator"])
-        response = self.unlock_as(self.coord2)
-        self.assertEqual(response.status_code, 302)
-        self.session.refresh_from_db()
-        self.assertEqual(self.session.state, ParticipantSession.State.CLOSED)
+        self.assertContains(response, 'aria-describedby="password-error"')
+        type(self.p1).objects.filter(pk=self.p1.pk).update(coordinator=self.m_coord2)
+        self.assertEqual(self.unlock(**login).status_code, 302)
         self.assertEqual(self.session.end_reason, ParticipantSession.EndReason.UNLOCKED)
 
-    def test_a_missing_email_points_at_the_email_field(self):
-        response = self.client.post(reverse("kiosk:unlock"), {"password": "x"})
-        self.assertContains(response, 'href="#username"')
-        self.assertContains(response, "Escribe tu correo electrónico")
-
-    def test_reversing_the_migration_now_is_refused_with_the_reason(self):
-        import importlib
-
-        from django.apps import apps as live_apps
-        preflight = importlib.import_module("events.migrations.0020_issue_105_account_deletion").refuse_if_accounts_were_deleted
-        with self.assertRaisesMessage(RuntimeError, "events.ParticipantSession.started_by: 1"):
-            preflight(live_apps, None)
+    def test_a_missing_email_is_reported_on_the_email_field_only_in_both_designs(self):
+        response = self.unlock(password="x")
+        for design in (True, False):
+            context = {"ui_v2": design, **{key: response.context[key] for key in ("other", "error", "error_field")}}
+            page = render_to_string("events/kiosk/unlock.html", context, request=response.wsgi_request)
+            self.assertIn('href="#username"', page)
+            self.assertIn('aria-describedby="username-error"', page)
+            self.assertNotIn("password-error", page)

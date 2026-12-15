@@ -168,7 +168,7 @@ def kiosk_unlock(request):
     if screen:
         return screen
     error = None
-    error_field = "password"
+    error_field = None  # the field the message belongs to
     other = request.GET.get("otra") == "1" or request.POST.get("otra") == "1" or participant_session.started_by is None
     if request.method == "POST":
         try:

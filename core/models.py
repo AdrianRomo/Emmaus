@@ -352,6 +352,16 @@ class ReflectionAnswer(models.Model):
         return self.answer_text[:80]
 
 
+def cascade_unless_answered(collector, field, questions, using):
+    """#105: a member's question goes with their account, unless the team wrote a response or a draft on it: the
+    deletion is then refused until the retention process (#76) decides. Only for the account: deleting the church
+    or the question itself still cascades, which PROTECT on the response would break."""
+    answered = questions.filter(models.Q(responses__isnull=False) | models.Q(ai_drafts__isnull=False)).distinct()
+    if answered:
+        raise models.ProtectedError("The team answered or drafted an answer to this account's questions (#105).", set(answered))
+    models.CASCADE(collector, field, questions, using)
+
+
 class ParticipantQuestion(models.Model):
     class Sensitivity(models.TextChoices):
         NORMAL = "normal", "Normal"
@@ -367,7 +377,7 @@ class ParticipantQuestion(models.Model):
     church = models.ForeignKey(Church, on_delete=models.CASCADE, related_name="participant_questions")
     participant = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=cascade_unless_answered,
         related_name="participant_questions",
     )
     related_enrollment = models.ForeignKey(
