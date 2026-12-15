@@ -755,6 +755,32 @@ def registered() -> dict[tuple[str, str], str]:
     return {relation: category.key for category in CATEGORIES for relation in category.relations}
 
 
+# Issue #105. Relations the church owns (``NOT_THEIRS``) that are deleted together with the account they
+# point at (``on_delete=CASCADE``) would delete the church's records with the account. Each one must be
+# decided: keep the row and blank the account (``SET_NULL``), refuse the deletion while the row exists
+# (``PROTECT``), or, rarely, accept the cascade and say why here. Undecided ones wait in the pending list.
+# cuenta_datos/tests/test_account_deletion.py keeps both lists in step and fails on any new relation of this kind.
+ACCOUNT_DELETION_ACCEPTED = {
+    ("admin.LogEntry", "user"): "#105 (decided 2026-12-15): Django's own admin log, used only by whoever runs the server; changing it would mean replacing the admin log.",
+}
+ACCOUNT_DELETION_PENDING: dict[tuple[str, str], str] = {}
+
+
+def church_records_deleted_with_an_account() -> list[tuple[str, str]]:
+    """Relations the registry calls the church's records whose rows are deleted with the account (#105)."""
+    from django.db.models import CASCADE
+
+    account = get_user_model()
+    found = []
+    for model in apps.get_models():  # Django's automatic join tables (User_groups...) are the account's own access
+        for relation in model._meta.get_fields():
+            remote = getattr(relation, "remote_field", None)
+            if (relation.concrete and relation.is_relation and relation.related_model is account and remote is not None
+                    and getattr(remote, "on_delete", None) is CASCADE and (model._meta.label, relation.name) in NOT_THEIRS):
+                found.append((model._meta.label, relation.name))
+    return sorted(found)
+
+
 def undecided_relations() -> list[tuple[str, str]]:
     known = registered()
     return [relation for relation in relations_to_people() if relation not in known and relation not in NOT_THEIRS]

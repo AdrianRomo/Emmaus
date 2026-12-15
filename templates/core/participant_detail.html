@@ -92,7 +92,7 @@
       <p class="aside-note">Confidencial. El participante nunca ve estas notas.</p>
       {% if notes %}
         <ul class="rows">
-          {% for note in notes %}{% with author=note.author.get_full_name|default:note.author.email %}
+          {% for note in notes %}{% with author=note.author|account_name %}
             <li class="row row--lead">
               {% monogram author %}
               <div class="row__main">
@@ -244,12 +244,12 @@
                 <p class="prose-block">{{ note.body|linebreaksbr }}</p>
                 {% if ui_v2 %}
                   <ul class="meta">
-                    <li>{% icon "personas" "sm" %}{{ note.author.get_full_name|default:note.author.email }}</li>
+                    <li>{% icon "personas" "sm" %}{{ note.author|account_name }}</li>
                     <li>{% icon "calendario" "sm" %}{{ note.created_at|date:"j b Y" }}</li>
                     <li>{% icon "candado" "sm" %}Visible para: {{ note.get_visibility_display|lower }}</li>
                   </ul>
                 {% else %}
-                  <p class="row__meta">{{ note.author.get_full_name|default:note.author.email }}, {{ note.created_at|date:"j b Y" }}. Visible para: {{ note.get_visibility_display|lower }}.</p>
+                  <p class="row__meta">{{ note.author|account_name }}, {{ note.created_at|date:"j b Y" }}. Visible para: {{ note.get_visibility_display|lower }}.</p>
                 {% endif %}
               </div>
             </li>

@@ -1127,7 +1127,9 @@ class ParticipantSession(models.Model):
     token_hash = models.CharField(max_length=64)
     lock_token_hash = models.CharField(max_length=64)
     state = models.CharField(max_length=20, choices=State.choices, default=State.ACTIVE)
-    started_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    started_by = models.ForeignKey(  # #105: the camp's record stays when the coordinator's account goes
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     last_activity_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField()

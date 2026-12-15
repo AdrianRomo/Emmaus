@@ -168,7 +168,8 @@ def kiosk_unlock(request):
     if screen:
         return screen
     error = None
-    other = request.GET.get("otra") == "1" or request.POST.get("otra") == "1"
+    error_field = None  # the field the message belongs to
+    other = request.GET.get("otra") == "1" or request.POST.get("otra") == "1" or participant_session.started_by is None
     if request.method == "POST":
         try:
             user, interview = svc.kiosk_unlock(
@@ -180,6 +181,7 @@ def kiosk_unlock(request):
             return redirect("kiosk:home")
         except svc.InterviewError as exc:
             error = exc.message
+            error_field = "username" if exc.message == svc.STARTER_GONE_MESSAGE else "password"
         else:
             messages.success(request, "Recuperaste la computadora. Revisa y finaliza la entrevista.")
             if interview.status == Interview.Status.IN_PROGRESS:
@@ -188,7 +190,8 @@ def kiosk_unlock(request):
     return render(
         request,
         "events/kiosk/unlock.html",
-        {"ps": participant_session, "coordinator": participant_session.started_by, "error": error, "other": other},
+        {"ps": participant_session, "coordinator": participant_session.started_by, "error": error, "other": other,
+         "error_field": error_field},
     )
 
 
