@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load emmaus %}
+{% load emmaus core_extras %}
 {% block page_title %}{% if can_answer and response_form.errors or draft_form.errors %}Error: {% endif %}Pregunta de {{ question.participant.get_full_name|default:question.participant.email }}{% endblock %}
 {% block content %}
 {% if ui_v2 %}{% load shell community %}{% comment %}
@@ -24,7 +24,7 @@
   <h2 id="respuestas" class="heading">Respuestas de los líderes</h2>
   {% if question.responses.all %}
     <ol class="rows disc-hilo">
-      {% for response in question.responses.all %}{% with who=response.responder.get_full_name|default:response.responder.email %}
+      {% for response in question.responses.all %}{% with who=response.responder|account_name %}
         <li class="row row--lead">
           {% monogram who %}
           <div class="row__main">
@@ -125,7 +125,7 @@
           {% for response in question.responses.all %}
             <li class="row">
               <div class="row__main">
-                <p class="row__meta">{{ response.responder.get_full_name|default:response.responder.email }} respondió el {{ response.created_at|fecha_larga|lower }}, a las {{ response.created_at|time:"H:i" }}.</p>
+                <p class="row__meta">{{ response.responder|account_name }} respondió el {{ response.created_at|fecha_larga|lower }}, a las {{ response.created_at|time:"H:i" }}.</p>
                 <div class="disc-thread__text">{{ response.response_body|linebreaks }}</div>
               </div>
             </li>

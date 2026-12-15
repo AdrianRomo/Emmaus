@@ -18,7 +18,7 @@
           {% monogram ps.interview.participant.full_name %}
           <div class="row__main">
             <p class="row__title">{{ ps.interview.participant.full_name }}</p>
-            <p class="row__meta">{{ ps.station.name|default:"Sin computadora" }}, con {{ ps.started_by.get_full_name }}, {{ ps.get_state_display|lower }}, {{ ps.last_activity_at|since }}</p>
+            <p class="row__meta">{{ ps.station.name|default:"Sin computadora" }}, con {{ ps.started_by.get_full_name|default:"cuenta eliminada" }}, {{ ps.get_state_display|lower }}, {{ ps.last_activity_at|since }}</p>
           </div>
           <div class="row__end"><form method="post">{% csrf_token %}<input type="hidden" name="participant_session" value="{{ ps.public_id }}"><button class="btn btn--secondary btn--small" data-confirm="¿Cerrar la pantalla del campero? Ya no podrá seguir respondiendo en esa computadora. La entrevista sigue en curso.">Cerrar la pantalla<span class="visually-hidden"> de {{ ps.interview.participant.full_name }}</span></button></form></div>
         </li>
@@ -59,7 +59,7 @@
       <table class="table admin-table table--stack">
         <thead><tr><th>Campero</th><th>Computadora</th><th>Coordinador</th><th>Estado</th><th>Última actividad</th><th><span class="visually-hidden">Acción</span></th></tr></thead>
         <tbody>{% for ps in captures %}
-          <tr><td class="table__lead">{{ ps.interview.participant.full_name }}</td><td data-label="Computadora">{{ ps.station.name|default:"—" }}</td><td data-label="Coordinador">{{ ps.started_by.get_full_name }}</td><td data-label="Estado">{{ ps.get_state_display }}</td><td data-label="Última actividad">{{ ps.last_activity_at|since }}</td>
+          <tr><td class="table__lead">{{ ps.interview.participant.full_name }}</td><td data-label="Computadora">{{ ps.station.name|default:"—" }}</td><td data-label="Coordinador">{{ ps.started_by.get_full_name|default:"cuenta eliminada" }}</td><td data-label="Estado">{{ ps.get_state_display }}</td><td data-label="Última actividad">{{ ps.last_activity_at|since }}</td>
             <td class="table__action"><form method="post">{% csrf_token %}<input type="hidden" name="participant_session" value="{{ ps.public_id }}"><button class="btn btn--danger btn--small" data-confirm="¿Cerrar la pantalla del campero? Ya no podrá seguir respondiendo en esa computadora. La entrevista sigue en curso.">Cerrar la pantalla<span class="visually-hidden"> de {{ ps.interview.participant.full_name }}</span></button></form></td></tr>
         {% endfor %}</tbody>
       </table>

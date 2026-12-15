@@ -168,7 +168,7 @@ def kiosk_unlock(request):
     if screen:
         return screen
     error = None
-    other = request.GET.get("otra") == "1" or request.POST.get("otra") == "1"
+    other = request.GET.get("otra") == "1" or request.POST.get("otra") == "1" or participant_session.started_by is None
     if request.method == "POST":
         try:
             user, interview = svc.kiosk_unlock(

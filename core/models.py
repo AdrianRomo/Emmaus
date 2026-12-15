@@ -398,7 +398,9 @@ class ParticipantQuestion(models.Model):
 
 class QuestionResponse(models.Model):
     question = models.ForeignKey(ParticipantQuestion, on_delete=models.CASCADE, related_name="responses")
-    responder = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="question_responses")
+    responder = models.ForeignKey(  # #105: the answer stays when the account goes
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="question_responses"
+    )
     response_body = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(auto_now=True)
@@ -426,7 +428,9 @@ class FollowUpRequest(models.Model):
         INACTIVITY = "inactivity", "Inactividad"
 
     church = models.ForeignKey(Church, on_delete=models.CASCADE, related_name="follow_ups")
-    participant = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="follow_ups")
+    participant = models.ForeignKey(  # #105: removed by the retention process (#76), not by deleting the account
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="follow_ups"
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -464,8 +468,12 @@ class PastoralNote(models.Model):
         PASTOR_AND_MENTOR = "pastor_and_mentor", "Pastores y mentor"
 
     church = models.ForeignKey(Church, on_delete=models.CASCADE, related_name="pastoral_notes")
-    participant = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="pastoral_notes")
-    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="authored_pastoral_notes")
+    participant = models.ForeignKey(  # #105: removed by the retention process (#76), not by deleting the account
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="pastoral_notes"
+    )
+    author = models.ForeignKey(  # #105: the church's note stays when its author's account goes
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="authored_pastoral_notes"
+    )
     body = models.TextField()
     visibility = models.CharField(
         max_length=24,
@@ -492,7 +500,9 @@ class AIDraft(models.Model):
 
     church = models.ForeignKey(Church, on_delete=models.CASCADE, related_name="ai_drafts")
     related_question = models.ForeignKey(ParticipantQuestion, on_delete=models.CASCADE, related_name="ai_drafts")
-    generated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="generated_ai_drafts")
+    generated_by = models.ForeignKey(  # #105: the draft stays when the account goes
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="generated_ai_drafts"
+    )
     generated_text = models.TextField()
     edited_final_text = models.TextField(blank=True)
     status = models.CharField(max_length=24, choices=Status.choices, default=Status.DRAFT)

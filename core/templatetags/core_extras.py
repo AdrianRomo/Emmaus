@@ -45,3 +45,11 @@ def path_title(summary, fallback="Sin ruta asignada"):
     enrollment = getattr(summary, "enrollment", None)
     path = getattr(enrollment, "path", None)
     return getattr(path, "title", "") or fallback
+
+
+@register.filter
+def account_name(user) -> str:
+    """The account's name, or its e-mail; "cuenta eliminada" when the account no longer exists (#105)."""
+    if user is None:
+        return "cuenta eliminada"
+    return user.get_full_name() or user.email

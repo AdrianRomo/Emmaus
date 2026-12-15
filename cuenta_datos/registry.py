@@ -756,19 +756,14 @@ def registered() -> dict[tuple[str, str], str]:
 
 
 # Issue #105. Relations the church owns (``NOT_THEIRS``) that are deleted together with the account they
-# point at (``on_delete=CASCADE``): deleting the account would delete the church's records. Each one waits
-# for the decision in #105: keep the row and blank the account (``SET_NULL``), or refuse the deletion until
-# somebody reassigns (``PROTECT``). A decision lands by changing the field and removing its entry here;
-# cuenta_datos/tests/test_account_deletion.py keeps the two in step and fails on any new relation of this kind.
-ACCOUNT_DELETION_PENDING = {
-    ("admin.LogEntry", "user"): "#105: Django's own admin log; changing it needs a replacement log model, not a field change.",
-    ("core.AIDraft", "generated_by"): "#105: a draft a staff account generated for the church; keep it with a blank author, or refuse.",
-    ("core.FollowUpRequest", "participant"): "#105: a request the pastoral team keeps about the person; its removal follows the retention decision (#76).",
-    ("core.PastoralNote", "author"): "#105: a pastor's note is the church's record; the author's account leaving should not erase it.",
-    ("core.PastoralNote", "participant"): "#105: a note about the person; its removal follows the retention decision (#76), not account deletion.",
-    ("core.QuestionResponse", "responder"): "#105: the team's answer to a member's question; keep it with a blank responder, or refuse.",
-    ("events.ParticipantSession", "started_by"): "#105: a camp record (events/*); any change needs the reviewed rollout the agent policy asks for.",
+# point at (``on_delete=CASCADE``) would delete the church's records with the account. Each one must be
+# decided: keep the row and blank the account (``SET_NULL``), refuse the deletion while the row exists
+# (``PROTECT``), or, rarely, accept the cascade and say why here. Undecided ones wait in the pending list.
+# cuenta_datos/tests/test_account_deletion.py keeps both lists in step and fails on any new relation of this kind.
+ACCOUNT_DELETION_ACCEPTED = {
+    ("admin.LogEntry", "user"): "#105 (decided 2026-12-15): Django's own admin log, used only by whoever runs the server; changing it would mean replacing the admin log.",
 }
+ACCOUNT_DELETION_PENDING: dict[tuple[str, str], str] = {}
 
 
 def church_records_deleted_with_an_account() -> list[tuple[str, str]]:
