@@ -755,6 +755,37 @@ def registered() -> dict[tuple[str, str], str]:
     return {relation: category.key for category in CATEGORIES for relation in category.relations}
 
 
+# Issue #105. Relations the church owns (``NOT_THEIRS``) that are deleted together with the account they
+# point at (``on_delete=CASCADE``): deleting the account would delete the church's records. Each one waits
+# for the decision in #105: keep the row and blank the account (``SET_NULL``), or refuse the deletion until
+# somebody reassigns (``PROTECT``). A decision lands by changing the field and removing its entry here;
+# cuenta_datos/tests/test_account_deletion.py keeps the two in step and fails on any new relation of this kind.
+ACCOUNT_DELETION_PENDING = {
+    ("admin.LogEntry", "user"): "#105: Django's own admin log; changing it needs a replacement log model, not a field change.",
+    ("core.AIDraft", "generated_by"): "#105: a draft a staff account generated for the church; keep it with a blank author, or refuse.",
+    ("core.FollowUpRequest", "participant"): "#105: a request the pastoral team keeps about the person; its removal follows the retention decision (#76).",
+    ("core.PastoralNote", "author"): "#105: a pastor's note is the church's record; the author's account leaving should not erase it.",
+    ("core.PastoralNote", "participant"): "#105: a note about the person; its removal follows the retention decision (#76), not account deletion.",
+    ("core.QuestionResponse", "responder"): "#105: the team's answer to a member's question; keep it with a blank responder, or refuse.",
+    ("events.ParticipantSession", "started_by"): "#105: a camp record (events/*); any change needs the reviewed rollout the agent policy asks for.",
+}
+
+
+def church_records_deleted_with_an_account() -> list[tuple[str, str]]:
+    """Relations the registry calls the church's records whose rows are deleted with the account (#105)."""
+    from django.db.models import CASCADE
+
+    account = get_user_model()
+    found = []
+    for model in apps.get_models():  # Django's automatic join tables (User_groups...) are the account's own access
+        for relation in model._meta.get_fields():
+            remote = getattr(relation, "remote_field", None)
+            if (relation.concrete and relation.is_relation and relation.related_model is account and remote is not None
+                    and getattr(remote, "on_delete", None) is CASCADE and (model._meta.label, relation.name) in NOT_THEIRS):
+                found.append((model._meta.label, relation.name))
+    return sorted(found)
+
+
 def undecided_relations() -> list[tuple[str, str]]:
     known = registered()
     return [relation for relation in relations_to_people() if relation not in known and relation not in NOT_THEIRS]
